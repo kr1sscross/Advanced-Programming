@@ -1,6 +1,11 @@
-.gitignore
 .idea
 .venv
 __pycache__/
 **/__pycache__/
 *.py[cod]
+.DS_Store
+
+identifier.sqlite
+*.db-journal
+*.db-wal
+*.db-shm

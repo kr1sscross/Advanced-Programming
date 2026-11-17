@@ -1,58 +1,60 @@
-import csv
+import sqlite3
 import time
-from filelock import FileLock
 
-QUEUE_FILE = "queue.csv"
-LOCK_FILE = "queue.csv.lock"
+DB = "queue.db"
 
 INTERVAL = 5
 TASK_TIME = 30
 
 
 def get_task():
-    lock = FileLock(LOCK_FILE)
+    connection = sqlite3.connect(DB, timeout=10)
 
-    with (lock):
-        with open(QUEUE_FILE, "r", newline="", encoding="utf-8") as file:
-            tasks = list(csv.DictReader(file))
+    try:
+        cursor = connection.cursor()
 
-        for task in tasks:
-            if task["status"] == "pending":
-                task["status"] = "in_progress"
+        cursor.execute("BEGIN IMMEDIATE")
 
-                with open(QUEUE_FILE, "w", newline="", encoding="utf-8"
-                          ) as file:
-                    writer = csv.DictWriter(
-                        file,
-                        fieldnames=["id", "name", "status"]
-                    )
-                    writer.writeheader()
-                    writer.writerows(tasks)
+        cursor.execute("SELECT id, name, status FROM tasks "
+                       "WHERE status = 'pending' LIMIT 1")
 
-                return task
+        task = cursor.fetchone()
 
-    return None
+        if task is None:
+            connection.commit()
+            return None
+
+        task_id, name, status = task
+
+        cursor.execute("UPDATE tasks SET status = 'in_progress' WHERE id = ?",
+                       (task_id,))
+        connection.commit()
+
+        return {"id": task_id, "name": name, "status": "in_progress"}
+
+    except Exception:
+        connection.rollback()
+
+    finally:
+        connection.close()
 
 
 def finish_task(task_id):
-    lock = FileLock(LOCK_FILE)
+    connection = sqlite3.connect(DB)
 
-    with lock:
-        with open(QUEUE_FILE, "r", newline="", encoding="utf-8") as file:
-            tasks = list(csv.DictReader(file))
+    try:
+        cursor = connection.cursor()
 
-        for task in tasks:
-            if task["id"] == task_id:
-                task["status"] = "done"
-                break
+        cursor.execute("""
+            UPDATE tasks
+            SET status = 'done'
+            WHERE id = ?
+        """, (task_id,))
 
-        with open(QUEUE_FILE, "w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(
-                file,
-                fieldnames=["id", "name", "status"]
-            )
-            writer.writeheader()
-            writer.writerows(tasks)
+        connection.commit()
+
+    finally:
+        connection.close()
 
 
 def execute_task(task):

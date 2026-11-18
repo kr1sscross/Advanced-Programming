@@ -1,58 +1,9 @@
-import csv
+import pika
+import json
 import time
-from filelock import FileLock
 
-QUEUE_FILE = "queue.csv"
-LOCK_FILE = "queue.csv.lock"
-
-INTERVAL = 5
+QUEUE_NAME = "tasks"
 TASK_TIME = 30
-
-
-def get_task():
-    lock = FileLock(LOCK_FILE)
-
-    with (lock):
-        with open(QUEUE_FILE, "r", newline="", encoding="utf-8") as file:
-            tasks = list(csv.DictReader(file))
-
-        for task in tasks:
-            if task["status"] == "pending":
-                task["status"] = "in_progress"
-
-                with open(QUEUE_FILE, "w", newline="", encoding="utf-8"
-                          ) as file:
-                    writer = csv.DictWriter(
-                        file,
-                        fieldnames=["id", "name", "status"]
-                    )
-                    writer.writeheader()
-                    writer.writerows(tasks)
-
-                return task
-
-    return None
-
-
-def finish_task(task_id):
-    lock = FileLock(LOCK_FILE)
-
-    with lock:
-        with open(QUEUE_FILE, "r", newline="", encoding="utf-8") as file:
-            tasks = list(csv.DictReader(file))
-
-        for task in tasks:
-            if task["id"] == task_id:
-                task["status"] = "done"
-                break
-
-        with open(QUEUE_FILE, "w", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(
-                file,
-                fieldnames=["id", "name", "status"]
-            )
-            writer.writeheader()
-            writer.writerows(tasks)
 
 
 def execute_task(task):
@@ -60,22 +11,57 @@ def execute_task(task):
 
     time.sleep(TASK_TIME)
 
-    finish_task(task["id"])
-
     print(f"[DONE] Task: {task['id']}")
 
 
+def callback(ch, method, properties, body):
+    try:
+        task = json.loads(body)
+
+        execute_task(task)
+
+        ch.basic_ack(delivery_tag=method.delivery_tag)
+
+    except Exception as e:
+        print(f"Task error: {e}")
+
+        ch.basic_nack(
+            delivery_tag=method.delivery_tag,
+            requeue=True
+        )
+
+
 def consumer():
-    print("Consumer started")
+    credentials = pika.PlainCredentials(
+        "guest",
+        "guest"
+    )
 
-    while True:
-        task = get_task()
+    connection = pika.BlockingConnection(
+        pika.ConnectionParameters(
+            host="rabbitmq",
+            credentials=credentials,
+            heartbeat=600
+        )
+    )
 
-        if task:
-            execute_task(task)
-        else:
-            print("No more tasks in queue")
-            time.sleep(INTERVAL)
+    channel = connection.channel()
+
+    channel.queue_declare(
+        queue=QUEUE_NAME,
+        durable=True
+    )
+
+    channel.basic_qos(prefetch_count=1)
+
+    channel.basic_consume(
+        queue=QUEUE_NAME,
+        on_message_callback=callback
+    )
+
+    print("Consumer started. Waiting for tasks...")
+
+    channel.start_consuming()
 
 
 if __name__ == "__main__":

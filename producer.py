@@ -1,32 +1,44 @@
-import csv
-import os
+import pika
 import uuid
-from filelock import FileLock
+import json
 
-QUEUE_FILE = "queue.csv"
-LOCK_FILE = "queue.csv.lock"
+QUEUE_NAME = "tasks"
 
 
 def create_task():
-    task = {"id": str(uuid.uuid4()), "name": "Phone call", "status": "pending"}
+    credentials = pika.PlainCredentials("guest", "guest")
 
-    lock = FileLock(LOCK_FILE)
+    connection = pika.BlockingConnection(
+        pika.ConnectionParameters(
+            host="rabbitmq",
+            credentials=credentials
+        )
+    )
 
-    with lock:
-        file_exists = os.path.exists(QUEUE_FILE)
+    channel = connection.channel()
 
-        with open(QUEUE_FILE, "a", newline="", encoding="utf-8") as file:
-            writer = csv.DictWriter(
-                file,
-                fieldnames=["id", "name", "status"]
-            )
+    channel.queue_declare(
+        queue=QUEUE_NAME,
+        durable=True
+    )
 
-            if not file_exists or os.path.getsize(QUEUE_FILE) == 0:
-                writer.writeheader()
+    task = {
+        "id": str(uuid.uuid4()),
+        "name": "Phone call"
+    }
 
-            writer.writerow(task)
+    channel.basic_publish(
+        exchange="",
+        routing_key=QUEUE_NAME,
+        body=json.dumps(task),
+        properties=pika.BasicProperties(
+            delivery_mode=2
+        )
+    )
 
     print(f"Task added: {task['id']}")
+
+    connection.close()
 
 
 if __name__ == "__main__":
